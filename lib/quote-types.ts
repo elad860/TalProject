@@ -1,0 +1,28 @@
+export type QuoteRecord = {
+  id: string;
+  user_id?: string | null;
+  created_at: string;
+  client_name: string;
+  monthly_gross_salary: number;
+  monthly_overhead: number;
+  hours_per_month: number;
+  profit_multiplier: number;
+  hourly_cost: number;
+  annual_classifications: number;
+  annual_bank_rows: number;
+  annual_credit_card_rows: number;
+  annual_vat_reports: number;
+  annual_pnl_reports: number;
+  portfolio_exempt_qty: number;
+  portfolio_independent_qty: number;
+  portfolio_companies_qty: number;
+  portfolio_independent_report_qty: number;
+  portfolio_salaries_qty: number;
+  portfolio_net_monthly_hours: number;
+  portfolio_gross_monthly_hours: number;
+  portfolio_annual_hours: number;
+  total_time_minutes: number;
+  annual_gross_cost: number;
+  total_hours: number;
+  final_quote: number;
+};
