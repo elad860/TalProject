@@ -30,6 +30,13 @@ export function SidebarNav() {
   const router = useRouter();
 
   const handleLogout = async () => {
+    try {
+      if (typeof window !== "undefined") {
+        window.sessionStorage.clear();
+      }
+    } catch {
+      /* ignore */
+    }
     if (supabase) {
       await supabase.auth.signOut();
     }
@@ -38,12 +45,12 @@ export function SidebarNav() {
   };
 
   return (
-    <aside className="flex min-h-screen w-full max-w-72 flex-col border-r border-slate-800/80 bg-slate-900/80 p-5">
-      <div className="mb-8 rounded-xl border border-slate-800 bg-slate-900 p-4">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">
+    <aside className="flex min-h-screen w-full max-w-72 flex-col border-l border-slate-200 bg-white p-5 shadow-sm">
+      <div className="mb-8 rounded-xl border border-slate-200 bg-slate-50 p-4">
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
           כלי ניתוח
         </p>
-        <p className="mt-2 text-lg font-semibold text-slate-100">מרחב עבודה</p>
+        <p className="mt-2 text-lg font-semibold text-[#161b46]">מרחב עבודה</p>
       </div>
 
       <nav className="flex flex-col gap-2">
@@ -58,28 +65,31 @@ export function SidebarNav() {
               href={item.href}
               className={`group rounded-xl border px-4 py-3 transition ${
                 isActive
-                  ? "border-indigo-500/50 bg-indigo-500/10"
-                  : "border-slate-800 bg-slate-950/40 hover:border-slate-700 hover:bg-slate-900/70"
+                  ? "border-[#168db8]/45 bg-[#168db8]/10"
+                  : "border-slate-200 bg-white hover:border-[#168db8]/30 hover:bg-slate-50"
               }`}
             >
               <p
                 className={`text-sm font-semibold ${
-                  isActive ? "text-indigo-300" : "text-slate-100"
+                  isActive ? "text-[#168db8]" : "text-[#161b46]"
                 }`}
               >
                 {item.label}
               </p>
-              <p className="text-xs text-slate-400">{item.description}</p>
+              <p className="text-xs text-slate-500">{item.description}</p>
             </Link>
           );
         })}
       </nav>
+      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <img src="/logo.png" alt="Tal Kidishman" className="mx-auto h-14 w-auto object-contain" />
+      </div>
 
-      <div className="mt-auto border-t border-slate-800 pt-4">
+      <div className="mt-auto border-t border-slate-200 pt-4">
         <button
           type="button"
           onClick={handleLogout}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-950/50 px-4 py-3 text-sm font-medium text-slate-300 transition hover:border-slate-600 hover:bg-slate-900 hover:text-slate-100"
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-medium text-[#161b46] transition hover:border-[#168db8]/50 hover:bg-[#168db8]/10"
         >
           <LogOut className="h-4 w-4" />
           התנתקות

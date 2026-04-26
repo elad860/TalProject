@@ -1,3 +1,10 @@
+/**
+ * OAuth / magic-link / email-confirm / password-recovery callback.
+ * Uses @supabase/ssr (not deprecated @supabase/auth-helpers-nextjs).
+ * `next` controls post-login redirect, e.g.:
+ * - ?next=/login — אימות מייל אחרי הרשמה
+ * - ?next=/auth/update-password — אחרי קישור "שכחתי סיסמה" (resetPasswordForEmail)
+ */
 import { NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import type { CookieOptions } from "@supabase/ssr";
@@ -37,9 +44,14 @@ export async function GET(request: Request) {
       },
     );
 
+    // החלפת הקוד ב-session (עוגיות דרך createServerClient)
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      return NextResponse.redirect(new URL(next, url.origin));
+      const redirectUrl = new URL(next, url.origin);
+      if (next === "/login") {
+        redirectUrl.searchParams.set("registered", "1");
+      }
+      return NextResponse.redirect(redirectUrl);
     }
   }
 

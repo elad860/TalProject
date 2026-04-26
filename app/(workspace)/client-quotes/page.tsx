@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, Printer, Trash2 } from "lucide-react";
+import { Download, Link as LinkIcon, Trash2 } from "lucide-react";
 import { hasSupabaseCredentials, supabase } from "@/lib/supabase-client";
 import type { QuoteRecord } from "@/lib/quote-types";
 
@@ -17,11 +17,6 @@ const formatDate = (value: string) =>
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value));
-
-const HOURS_PER_MINUTE = 1 / 60;
-const BANK_MINUTES_PER_UNIT = 1.5;
-const CREDIT_CARD_MINUTES_PER_UNIT = 1.5;
-const CLASSIFICATION_MINUTES_PER_UNIT = 0.5;
 
 export default function ClientQuotesPage() {
   const [quotes, setQuotes] = useState<QuoteRecord[]>([]);
@@ -89,92 +84,34 @@ export default function ClientQuotesPage() {
     setDeletingId(null);
   };
 
-  const handlePrintQuote = (quote: QuoteRecord) => {
-    const bankHours = Number(quote.annual_bank_rows) * BANK_MINUTES_PER_UNIT * HOURS_PER_MINUTE;
-    const creditCardHours =
-      Number(quote.annual_credit_card_rows) * CREDIT_CARD_MINUTES_PER_UNIT * HOURS_PER_MINUTE;
-    const classificationHours =
-      Number(quote.annual_classifications) * CLASSIFICATION_MINUTES_PER_UNIT * HOURS_PER_MINUTE;
-
-    const printWindow = window.open("", "_blank", "noopener,noreferrer,width=900,height=700");
-    if (!printWindow) return;
-
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>Quote - ${quote.client_name}</title>
-          <style>
-            body { font-family: Arial, sans-serif; color: #0f172a; margin: 32px; }
-            .header { border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 24px; }
-            .title { font-size: 28px; font-weight: 700; margin: 0; }
-            .meta { margin-top: 6px; color: #334155; font-size: 14px; }
-            .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; }
-            .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; }
-            .label { margin: 0; color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
-            .value { margin: 6px 0 0; font-size: 20px; font-weight: 700; }
-            table { width: 100%; border-collapse: collapse; margin-top: 16px; }
-            th, td { border-bottom: 1px solid #e2e8f0; text-align: left; padding: 10px 0; font-size: 14px; }
-            th { color: #475569; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
-            .final { margin-top: 24px; padding: 16px; border: 1px solid #0f172a; border-radius: 8px; }
-          </style>
-        </head>
-        <body>
-          <div class="header">
-            <p class="title">Quote Engine Advisory</p>
-            <p class="meta">Formal annual quote document</p>
-          </div>
-          <div class="grid">
-            <div class="card">
-              <p class="label">Client</p>
-              <p class="value">${quote.client_name}</p>
-            </div>
-            <div class="card">
-              <p class="label">Created</p>
-              <p class="value">${formatDate(quote.created_at)}</p>
-            </div>
-          </div>
-          <h3>Annual Hours Breakdown</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Category</th>
-                <th>Annual Hours</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td>Bank Rows</td><td>${bankHours.toFixed(2)}</td></tr>
-              <tr><td>Credit Card Rows</td><td>${creditCardHours.toFixed(2)}</td></tr>
-              <tr><td>Classifications</td><td>${classificationHours.toFixed(2)}</td></tr>
-              <tr><td><strong>Total Hours</strong></td><td><strong>${Number(quote.total_hours).toFixed(2)}</strong></td></tr>
-            </tbody>
-          </table>
-          <div class="final">
-            <p class="label">Final Annual Price</p>
-            <p class="value">${formatMoney(Number(quote.final_quote))}</p>
-          </div>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
-    printWindow.focus();
-    printWindow.print();
+  const handleDownloadPdf = (quote: QuoteRecord) => {
+    if (!quote.pdf_url) {
+      setErrorMessage("לא נמצא PDF להצעה זו.");
+      return;
+    }
+    window.open(quote.pdf_url, "_blank", "noopener,noreferrer");
   };
 
   return (
-    <div className="space-y-6">
-      <header className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">
-          Client Quotes
-        </p>
-        <h1 className="mt-2 text-2xl font-semibold text-slate-100">
-          Saved Quotes
-        </h1>
-        <p className="mt-2 text-sm text-slate-400">
-          Review and manage all saved quote calculations.
-        </p>
+    <div className="space-y-6" dir="rtl">
+      <header className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+              הצעות לקוח
+            </p>
+            <h1 className="mt-2 text-2xl font-semibold text-[#161b46]">
+              הצעות שמורות
+            </h1>
+            <p className="mt-2 text-sm text-slate-600">
+              צפייה, הורדה ומחיקה של כל ההצעות השמורות שלך.
+            </p>
+          </div>
+          <img src="/logo.png" alt="Tal Kidishman" className="h-10 w-auto rounded-md object-contain" />
+        </div>
       </header>
 
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         {!hasSupabaseCredentials ? (
           <p className="text-sm text-amber-300">
             Set Supabase env variables to load saved quotes.
@@ -183,46 +120,47 @@ export default function ClientQuotesPage() {
         {errorMessage ? <p className="mb-4 text-sm text-rose-300">{errorMessage}</p> : null}
 
         {isLoading ? (
-          <div className="flex items-center gap-3 text-sm text-slate-300">
-            <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
-            Loading quotes...
+          <div className="flex items-center gap-3 text-sm text-slate-600">
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-500 border-t-transparent" />
+            טוען הצעות...
           </div>
         ) : quotes.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/40 px-4 py-10 text-center">
+          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-10 text-center">
             <Download className="mx-auto h-7 w-7 text-slate-500" />
-            <p className="mt-3 text-sm font-medium text-slate-200">No quotes saved yet</p>
-            <p className="mt-1 text-sm text-slate-400">
-              Create and save a quote from the Dashboard to see it here.
+            <p className="mt-3 text-sm font-medium text-[#161b46]">אין עדיין הצעות שמורות</p>
+            <p className="mt-1 text-sm text-slate-500">
+              צור ושמור הצעה בדף תמחור חברות והיא תופיע כאן.
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-sm text-slate-200">
-              <thead className="text-xs uppercase tracking-wider text-slate-400">
-                <tr className="border-b border-slate-800">
-                  <th className="px-3 py-3">Client Name</th>
-                  <th className="px-3 py-3">Total Hours</th>
-                  <th className="px-3 py-3">Final Quote</th>
-                  <th className="px-3 py-3">Created</th>
-                  <th className="px-3 py-3 text-right">Actions</th>
+            <table className="min-w-full text-right text-sm text-[#161b46]">
+              <thead className="text-xs uppercase tracking-wider text-slate-500">
+                <tr className="border-b border-slate-200">
+                  <th className="px-3 py-3">שם לקוח</th>
+                  <th className="px-3 py-3">סה"כ שעות</th>
+                  <th className="px-3 py-3">הצעת מחיר</th>
+                  <th className="px-3 py-3">נוצר בתאריך</th>
+                  <th className="px-3 py-3 text-left">פעולות</th>
                 </tr>
               </thead>
               <tbody>
                 {quotes.map((quote) => (
-                  <tr key={quote.id} className="border-b border-slate-900">
-                    <td className="px-3 py-3 font-medium text-slate-100">{quote.client_name}</td>
+                  <tr key={quote.id} className="border-b border-slate-100">
+                    <td className="px-3 py-3 font-medium text-[#161b46]">{quote.client_name}</td>
                     <td className="px-3 py-3">{Number(quote.total_hours).toFixed(2)}</td>
                     <td className="px-3 py-3">{formatMoney(Number(quote.final_quote))}</td>
-                    <td className="px-3 py-3 text-xs text-slate-400">{formatDate(quote.created_at)}</td>
-                    <td className="px-3 py-3 text-right">
-                      <div className="flex justify-end gap-2">
+                    <td className="px-3 py-3 text-xs text-slate-500">{formatDate(quote.created_at)}</td>
+                    <td className="px-3 py-3 text-left">
+                      <div className="flex justify-start gap-2">
                         <button
                           type="button"
-                          onClick={() => handlePrintQuote(quote)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/10"
+                          onClick={() => handleDownloadPdf(quote)}
+                          disabled={!quote.pdf_url}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#168db8]/40 px-3 py-1.5 text-xs font-semibold text-[#168db8] transition hover:bg-[#168db8]/10 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          <Printer className="h-3.5 w-3.5" />
-                          Print Quote
+                          <LinkIcon className="h-3.5 w-3.5" />
+                          הורדת PDF
                         </button>
                         <button
                           type="button"
@@ -233,12 +171,12 @@ export default function ClientQuotesPage() {
                           {deletingId === quote.id ? (
                             <>
                               <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-rose-300 border-t-transparent" />
-                              Deleting...
+                              מוחק...
                             </>
                           ) : (
                             <>
                               <Trash2 className="h-3.5 w-3.5" />
-                              Delete
+                              מחיקה
                             </>
                           )}
                         </button>

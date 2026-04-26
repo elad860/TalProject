@@ -1,6 +1,7 @@
 create table if not exists public.quotes (
   id uuid primary key default gen_random_uuid(),
   created_at timestamptz not null default now(),
+  user_id uuid references auth.users(id) on delete cascade,
   client_name text not null,
   monthly_gross_salary numeric not null default 0,
   monthly_overhead numeric not null default 0,
@@ -41,12 +42,38 @@ alter table public.quotes add column if not exists portfolio_gross_monthly_hours
 alter table public.quotes add column if not exists portfolio_annual_hours numeric not null default 0;
 alter table public.quotes add column if not exists total_time_minutes numeric not null default 0;
 alter table public.quotes add column if not exists annual_gross_cost numeric not null default 0;
+alter table public.quotes add column if not exists user_id uuid references auth.users(id) on delete cascade;
+create index if not exists quotes_user_id_idx on public.quotes(user_id);
 
 alter table public.quotes enable row level security;
 
-create policy "Allow anon full access to quotes"
+drop policy if exists "Allow anon full access to quotes" on public.quotes;
+drop policy if exists "quotes_select_own" on public.quotes;
+drop policy if exists "quotes_insert_own" on public.quotes;
+drop policy if exists "quotes_update_own" on public.quotes;
+drop policy if exists "quotes_delete_own" on public.quotes;
+
+create policy "quotes_select_own"
 on public.quotes
-for all
-to anon
-using (true)
-with check (true);
+for select
+to authenticated
+using (user_id = auth.uid());
+
+create policy "quotes_insert_own"
+on public.quotes
+for insert
+to authenticated
+with check (user_id = auth.uid());
+
+create policy "quotes_update_own"
+on public.quotes
+for update
+to authenticated
+using (user_id = auth.uid())
+with check (user_id = auth.uid());
+
+create policy "quotes_delete_own"
+on public.quotes
+for delete
+to authenticated
+using (user_id = auth.uid());

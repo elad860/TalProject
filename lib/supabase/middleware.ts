@@ -6,6 +6,7 @@ import { hasSupabaseCredentials } from "@/lib/env-public";
 const AUTH_PREFIX = "/auth";
 const LOGIN_PATH = "/login";
 const REGISTER_PATH = "/register";
+const WORKSPACE_PREFIXES = ["/dashboard", "/employee-targets", "/client-quotes"] as const;
 
 function isPublicPath(pathname: string): boolean {
   return (
@@ -15,9 +16,20 @@ function isPublicPath(pathname: string): boolean {
   );
 }
 
+function isWorkspacePath(pathname: string): boolean {
+  return WORKSPACE_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
 export async function updateSession(request: NextRequest) {
-  /* Without Supabase env, skip auth (local dev / misconfiguration). */
+  /* Strict gate for workspace routes even when env is missing. */
   if (!hasSupabaseCredentials) {
+    if (isWorkspacePath(request.nextUrl.pathname)) {
+      const url = request.nextUrl.clone();
+      url.pathname = LOGIN_PATH;
+      url.search = "";
+      url.searchParams.set("error", "config");
+      return NextResponse.redirect(url);
+    }
     return NextResponse.next({ request });
   }
 

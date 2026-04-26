@@ -3,6 +3,7 @@ export type QuoteRecord = {
   user_id?: string | null;
   created_at: string;
   client_name: string;
+  pdf_url?: string | null;
   monthly_gross_salary: number;
   monthly_overhead: number;
   hours_per_month: number;

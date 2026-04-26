@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { Eye, EyeOff } from "lucide-react";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import {
   isValidEmail,
@@ -11,11 +12,12 @@ import {
 import { getSiteUrl, hasSupabaseCredentials } from "@/lib/env-public";
 
 const INPUT_CLASS =
-  "mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-slate-100 outline-none ring-indigo-500 focus:ring-2";
+  "auth-input";
 
 export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState("");
   const [officeName, setOfficeName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -77,10 +79,7 @@ export default function RegisterPage() {
 
   if (!hasSupabaseCredentials) {
     return (
-      <div
-        className="flex min-h-screen flex-col items-center justify-center bg-slate-950 px-4 py-12"
-        dir="rtl"
-      >
+      <div className="auth-page" dir="rtl">
         <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-6 text-center text-sm text-amber-200">
           יש להגדיר NEXT_PUBLIC_SUPABASE_URL ו-NEXT_PUBLIC_SUPABASE_ANON_KEY
         </div>
@@ -89,18 +88,18 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-950 px-4 py-12" dir="rtl">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 p-8 shadow-xl">
+    <div className="auth-page" dir="rtl">
+      <div className="auth-card">
         <h1 className="text-2xl font-semibold tracking-tight text-slate-50">הרשמה</h1>
         <p className="mt-2 text-sm text-slate-500">יצירת חשבון חדש למרחב העבודה</p>
 
         {registered ? (
-          <div className="mt-8 space-y-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-5 text-sm leading-relaxed text-emerald-100/95">
-            <p className="font-medium text-emerald-50">נרשמתם בהצלחה.</p>
+          <div className="mt-8 space-y-4 rounded-xl border border-[#168db8]/30 bg-[#168db8]/10 p-5 text-sm leading-relaxed text-[#d8edf6]">
+            <p className="font-semibold text-white">נרשמתם בהצלחה.</p>
             <p>
               שלחנו קישור לאימות כתובת המייל. יש לבדוק את תיבת הדואר (וגם ספאם) וללחוץ על הקישור כדי להפעיל את
               החשבון. לאחר האימות ניתן{" "}
-              <Link href="/login" className="font-semibold text-indigo-300 underline-offset-2 hover:underline">
+              <Link href="/login" className="font-semibold text-[#8ec7dc] underline-offset-2 hover:underline">
                 להתחבר כאן
               </Link>
               .
@@ -145,15 +144,26 @@ export default function RegisterPage() {
             </label>
             <label className="block">
               <span className="text-xs font-medium text-slate-400">סיסמה</span>
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                minLength={8}
-                className={INPUT_CLASS}
-              />
+              <div className="relative mt-2">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  minLength={8}
+                  className="auth-input pe-12"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute end-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition hover:text-slate-200 focus:outline-none focus:ring-2 focus:ring-[#168db8]/70"
+                  aria-label={showPassword ? "הסתר סיסמה" : "הצג סיסמה"}
+                  aria-pressed={showPassword}
+                >
+                  {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                </button>
+              </div>
               <span className="mt-1.5 block text-[11px] text-slate-500">
                 לפחות 8 תווים, כולל אות וספרה אחת לפחות
               </span>
@@ -162,7 +172,7 @@ export default function RegisterPage() {
             <button
               type="submit"
               disabled={pending}
-              className="w-full rounded-xl bg-indigo-500 py-3 text-sm font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-50"
+              className="auth-primary-btn"
             >
               {pending ? "נרשמים..." : "הרשמה"}
             </button>
@@ -171,7 +181,7 @@ export default function RegisterPage() {
 
         <p className="mt-8 text-center text-sm text-slate-500">
           כבר רשומים?{" "}
-          <Link href="/login" className="font-medium text-indigo-400 hover:text-indigo-300">
+          <Link href="/login" className="font-semibold text-[#8ec7dc] hover:text-[#b2dced]">
             התחברות
           </Link>
         </p>

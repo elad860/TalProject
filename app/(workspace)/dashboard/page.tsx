@@ -5,16 +5,35 @@ import type { User } from "@supabase/supabase-js";
 import type { LucideIcon } from "lucide-react";
 import { Calculator, Gauge, Lightbulb, Minus, Target, TrendingDown, Wallet, X } from "lucide-react";
 import { hasSupabaseCredentials, supabase } from "@/lib/supabase-client";
+import { grossHoursAfterTimeWaste } from "@/lib/calculator-display";
+import { employerGrossHourlyFromNet } from "@/lib/employer-hourly-from-net";
+import { computeScenario, type ScenarioNumbers } from "@/lib/pricing-scenario";
 import {
+  emptyWorkspaceSessionDraft,
+  readWorkspaceSessionDraft,
+  writeWorkspaceSessionDraft,
+  type WorkspaceSessionDraft,
+} from "@/lib/workspace-session";
+import {
+  defaultCalculatorSettings,
   defaultEfficiency,
   EFF_KEYS,
   EFF_LABELS,
   emptyScenario,
   hasMeaningfulDashboardInputs,
+  type CalculatorSettings,
   type EffKey,
   type ScenarioStrings,
 } from "@/lib/dashboard-state";
+import {
+  employerNetHourlyValidation,
+  qtyPerHrValidation,
+  rawDecimalLooksNegative,
+  validationBorderClass,
+  type FieldValidationLevel,
+} from "@/lib/pricing-field-validation";
 import { parseNonNegativeFloat } from "@/lib/numeric-input";
+import { buildQuotePdf, makeQuotePdfFileName } from "@/lib/quote-pdf";
 
 /** Legacy Supabase columns (formerly firm profile); no global office state — zeros unless noted. */
 const SAVED_QUOTE_OFFICE_SNAPSHOT = {
@@ -43,65 +62,6 @@ function formatMoney(value: number): string {
     maximumFractionDigits: 2,
   }).format(n);
   return value < 0 ? `-₪${formatted}` : `₪${formatted}`;
-}
-
-type ScenarioNumbers = {
-  operatingHours: number;
-  volumeHoursFromMatching: number;
-  totalHours: number;
-  avgMonthlyTx: number;
-  employerHr: number;
-  multPct: number;
-  directCost: number;
-  grossCost: number;
-  priceToClient: number;
-  pocket: number;
-  profitPctOnGross: number;
-};
-
-/**
- * matchingQtyPerHour: Qty/Hr "התאמה" — נוכחי למצב נתון, יעד למצב רצוי.
- * סדר חישוב קבוע (כל הקלטים מפוענחים עם parseNonNegativeFloat):
- * 1) עלות ישירה = (כמות תנועות ÷ התאמה) × עלות מעביד
- * 2) עלות ברוטו = (עלות מעביד × שעות תפעול) + עלות ישירה
- * 3) תמחור ללקוח = (עלות ברוטו × מכפיל %) ÷ 100
- * 4) נשאר לי בכיס = תמחור ללקוח − עלות ברוטו
- * 5) רווח באחוזים = (נשאר לי בכיס ÷ עלות ברוטו) × 100
- */
-function computeScenario(s: ScenarioStrings, matchingQtyPerHour: string): ScenarioNumbers {
-  const operatingHours = parseNonNegativeFloat(s.netOpsHours);
-  const avgMonthlyTx = parseNonNegativeFloat(s.avgMonthlyTx);
-  const matchPerHr = parseNonNegativeFloat(matchingQtyPerHour);
-  const employerHr = parseNonNegativeFloat(s.employerHourly);
-  const multPct = parseNonNegativeFloat(s.pricingMultiplierPct);
-
-  const volumeHoursFromMatching = matchPerHr > 0 ? avgMonthlyTx / matchPerHr : 0;
-  const totalHours = operatingHours + volumeHoursFromMatching;
-
-  // 1. Direct cost
-  const directCost = matchPerHr > 0 ? (avgMonthlyTx / matchPerHr) * employerHr : 0;
-  // 2. Gross cost
-  const grossCost = employerHr * operatingHours + directCost;
-  // 3. Client pricing
-  const priceToClient = (grossCost * multPct) / 100;
-  // 4. Net profit ("נשאר לי בכיס")
-  const pocket = priceToClient - grossCost;
-  // 5. Profit %
-  const profitPctOnGross = grossCost > 0 ? (pocket / grossCost) * 100 : 0;
-
-  return {
-    operatingHours,
-    volumeHoursFromMatching,
-    totalHours,
-    avgMonthlyTx,
-    employerHr,
-    multPct,
-    directCost,
-    grossCost,
-    priceToClient,
-    pocket,
-    profitPctOnGross,
-  };
 }
 
 /** Max |(יעד÷נוכחי)×100 − 100| across efficiency rows — above this = "significant" gap */
@@ -176,20 +136,20 @@ function buildManagementInsights(
 
 function GettingStartedTip({ onDismiss }: { onDismiss: () => void }) {
   return (
-    <div className="mb-6 rounded-2xl border border-indigo-500/25 bg-indigo-500/5 p-5 ring-1 ring-indigo-500/20">
+    <div className="mb-6 rounded-2xl border border-[#168db8]/30 bg-white p-5 shadow-sm ring-1 ring-[#168db8]/10">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-indigo-300/90">התחלה מהירה</p>
-          <p className="mt-2 text-sm leading-relaxed text-slate-300">
-            <span className="font-medium text-slate-200">מצב נתון</span> משקף את הביצועים וההתאמות (Qty/Hr) כפי
-            שקורים היום. <span className="font-medium text-slate-200">מצב רצוי</span> משתמש ב-Qty/Hr יעד בכרטיס
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#168db8]">התחלה מהירה</p>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            <span className="font-medium text-[#161b46]">מצב נתון</span> משקף את הביצועים וההתאמות (Qty/Hr) כפי
+            שקורים היום. <span className="font-medium text-[#161b46]">מצב רצוי</span> משתמש ב-Qty/Hr יעד בכרטיס
             יעילות — כך ניתן להשוות עלות, תמחור ורווח בין המצבים ולזהות פערים לפני קבלת החלטות מחיר.
           </p>
         </div>
         <button
           type="button"
           onClick={onDismiss}
-          className="shrink-0 rounded-lg border border-slate-600 p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
+          className="shrink-0 rounded-lg border border-slate-300 p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-700"
           aria-label="סגור"
         >
           <X className="h-4 w-4" />
@@ -202,14 +162,14 @@ function GettingStartedTip({ onDismiss }: { onDismiss: () => void }) {
 function ManagementInsightsBlock({ lines }: { lines: string[] }) {
   if (lines.length === 0) return null;
   return (
-    <div className="mt-6 rounded-2xl border border-slate-600/40 bg-slate-900/50 p-5 ring-1 ring-slate-700/40">
-      <div className="flex items-center gap-2 border-b border-slate-700/80 pb-3">
-        <Lightbulb className="h-5 w-5 text-slate-400" />
-        <h2 className="text-base font-semibold text-slate-100">תובנות ניהוליות</h2>
+    <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm ring-1 ring-slate-100">
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+        <Lightbulb className="h-5 w-5 text-[#168db8]" />
+        <h2 className="text-base font-semibold text-[#161b46]">תובנות ניהוליות</h2>
       </div>
-      <ul className="mt-4 list-none space-y-3 text-sm leading-relaxed text-slate-300">
+      <ul className="mt-4 list-none space-y-3 text-sm leading-relaxed text-slate-600">
         {lines.map((line, i) => (
-          <li key={i} className="border-r-2 border-slate-600/60 pr-3">
+          <li key={i} className="border-r-2 border-[#168db8]/50 pr-3">
             {line}
           </li>
         ))}
@@ -218,14 +178,20 @@ function ManagementInsightsBlock({ lines }: { lines: string[] }) {
   );
 }
 
-const SCENARIO_INPUT_CLASS =
-  "mt-3 w-full rounded-xl border border-amber-500/25 bg-amber-950/20 px-4 py-2.5 text-sm text-slate-100 outline-none ring-amber-500/30 placeholder:text-slate-600 focus:ring-2";
+const SCENARIO_INPUT_BASE =
+  "mt-3 w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-[#161b46] outline-none ring-[#168db8]/30 placeholder:text-slate-400 focus:border-[#168db8] focus:ring-2";
+
+/** Alias for טפסים שלא משתמשים בולידציית גבול צבע */
+const SCENARIO_INPUT_CLASS = SCENARIO_INPUT_BASE;
+
+const SIDEBAR_SMALL_INPUT_CLASS =
+  "mt-2 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm text-[#161b46] outline-none ring-[#168db8]/30 focus:border-[#168db8] focus:ring-2";
 
 /** יחס פער: עלויות — נמוך יותר במצב נתון טוב; תמחור — גבוה יותר במצב רצוי טוב */
 type GapRatioKind = "cost" | "revenue";
 
 const GAP_CARD_CLASS =
-  "rounded-xl border border-slate-600/50 bg-slate-950/40 px-3 py-2.5 ring-1 ring-slate-700/30";
+  "rounded-xl border border-slate-200 bg-white px-3 py-2.5 ring-1 ring-slate-100";
 
 function GapValue({
   label,
@@ -247,7 +213,7 @@ function GapValue({
     return (
       <div className={GAP_CARD_CLASS}>
         <p className="text-[11px] text-slate-500">{label}</p>
-        <p className="mt-1 text-sm font-semibold tabular-nums text-slate-200">
+        <p className="mt-1 text-sm font-semibold tabular-nums text-[#161b46]">
           {pct === null ? "—" : `${pct.toFixed(1)}%`}
         </p>
       </div>
@@ -259,7 +225,7 @@ function GapValue({
   return (
     <div className={GAP_CARD_CLASS}>
       <p className="text-[11px] text-slate-500">{label}</p>
-      <p className="mt-1 text-sm font-semibold tabular-nums text-slate-200">
+      <p className="mt-1 text-sm font-semibold tabular-nums text-[#161b46]">
         {delta === 0 ? (
           "—"
         ) : (
@@ -273,64 +239,223 @@ function GapValue({
   );
 }
 
-function ScenarioForm({
+function scenarioInputClass(level: FieldValidationLevel): string {
+  const extra = validationBorderClass(level);
+  return extra ? `${SCENARIO_INPUT_BASE} ${extra}` : SCENARIO_INPUT_BASE;
+}
+
+function efficiencyInputClass(level: FieldValidationLevel): string {
+  const base =
+    "mt-2 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm font-medium text-[#161b46] outline-none ring-[#168db8]/25 focus:border-[#168db8] focus:ring-2";
+  const extra = validationBorderClass(level);
+  return extra ? `${base} ${extra}` : base;
+}
+
+function ScenarioStateCard({
   title,
   str,
   onFieldChange,
+  efficiencyBranch,
+  efficiency,
+  onEfficiencyCurrent,
+  onEfficiencyTarget,
+  onResetDesiredFromCurrent,
 }: {
   title: string;
   str: ScenarioStrings;
   onFieldChange: (field: keyof ScenarioStrings, raw: string) => void;
+  efficiencyBranch: "current" | "target";
+  efficiency: Record<EffKey, { current: string; target: string }>;
+  onEfficiencyCurrent: (key: EffKey, raw: string) => void;
+  onEfficiencyTarget: (key: EffKey, raw: string) => void;
+  /** רק בכרטיס מצב רצוי — מעתיק קלט מהמצב הנתון להשוואה */
+  onResetDesiredFromCurrent?: () => void;
 }) {
+  const employerNetParsed = parseNonNegativeFloat(str.employerHourly);
+  const employerGrossDisplay = employerGrossHourlyFromNet(employerNetParsed);
+  const employerVal = employerNetHourlyValidation(str.employerHourly);
+
   return (
-    <div className="rounded-2xl border border-amber-500/20 bg-amber-950/10 p-5">
-      <h3 className="text-sm font-semibold text-amber-100">{title}</h3>
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <h3 className="text-sm font-semibold text-[#161b46]">{title}</h3>
+        {efficiencyBranch === "target" && onResetDesiredFromCurrent ? (
+          <button
+            type="button"
+            onClick={onResetDesiredFromCurrent}
+            className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-[#161b46] transition hover:border-[#168db8] hover:bg-[#168db8]/10"
+          >
+            אפס למצב קיים
+          </button>
+        ) : null}
+      </div>
       <div className="mt-5 grid gap-6 sm:grid-cols-2">
         <label className="block sm:col-span-2">
-          <span className="text-xs font-medium text-amber-200/90">שעות תפעול לקוח (נטו)</span>
+          <span className="text-xs font-medium text-slate-600">
+            שעות תפעול לקוח (לא כולל התאמות וסיווגים)
+          </span>
           <input
             type="text"
             inputMode="decimal"
             autoComplete="off"
             value={str.netOpsHours}
             onChange={(e) => onFieldChange("netOpsHours", e.target.value)}
-            className={SCENARIO_INPUT_CLASS}
+            className={scenarioInputClass("ok")}
           />
         </label>
         <label className="block sm:col-span-2">
-          <span className="text-xs font-medium text-amber-200/90">כמות תנועות ממוצע חודשי</span>
+          <span className="text-xs font-medium text-slate-600">
+            כמות תנועות ממוצעת חודשית (יש לבדוק 12 חודשים אחרונה ולבצע ממוצע)
+          </span>
           <input
             type="text"
             inputMode="decimal"
             autoComplete="off"
             value={str.avgMonthlyTx}
             onChange={(e) => onFieldChange("avgMonthlyTx", e.target.value)}
-            className={SCENARIO_INPUT_CLASS}
+            className={scenarioInputClass("ok")}
           />
         </label>
         <label className="block sm:col-span-2">
-          <span className="text-xs font-medium text-amber-200/90">עלות מעביד (לשעה)</span>
+          <span className="text-xs font-medium text-slate-600">עלות עובד לשעה נטו</span>
           <input
             type="text"
             inputMode="decimal"
             autoComplete="off"
             value={str.employerHourly}
+            title={
+              employerVal === "error"
+                ? "מספר שלילי אינו חוקי לשדה זה"
+                : employerVal === "warn"
+                  ? "ערך גבוה במיוחד — ודא שהוזנה עלות נטו לשעה"
+                  : undefined
+            }
             onChange={(e) => onFieldChange("employerHourly", e.target.value)}
-            className={SCENARIO_INPUT_CLASS}
+            className={scenarioInputClass(employerVal)}
+            aria-invalid={employerVal === "error"}
           />
+          {rawDecimalLooksNegative(str.employerHourly) ? (
+            <p className="mt-1 text-[11px] text-rose-400">יש להזין ערך חיובי בלבד.</p>
+          ) : null}
+          <div
+            className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm tabular-nums text-[#161b46] shadow-inner"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            <span className="text-[11px] text-slate-500">
+              עלות מעביד לשעה — ברוטו (מחושב):{" "}
+            </span>
+            <span className="font-semibold text-[#161b46]">{formatMoney(employerGrossDisplay)}</span>
+          </div>
         </label>
         <label className="block sm:col-span-2">
-          <span className="text-xs font-medium text-amber-200/90">תמחור לפי מכפלה באחוזים (%)</span>
+          <span className="text-xs font-medium text-slate-600">תמחור לפי מכפלה באחוזים</span>
           <input
             type="text"
             inputMode="decimal"
             autoComplete="off"
             value={str.pricingMultiplierPct}
             onChange={(e) => onFieldChange("pricingMultiplierPct", e.target.value)}
-            className={SCENARIO_INPUT_CLASS}
+            className={scenarioInputClass("ok")}
           />
+          <p className="mt-1.5 text-[11px] leading-snug text-slate-500">
+            כמה אחוזים אני רוצה להרוויח על כל שקל של עלות מעביד?
+          </p>
         </label>
       </div>
+
+      {efficiencyBranch === "current" ? (
+        <div className="mt-6 rounded-xl border border-[#168db8]/25 bg-[#168db8]/5 p-4 ring-1 ring-[#168db8]/10">
+          <div className="mb-3 flex items-center gap-2">
+            <Calculator className="h-4 w-4 text-[#168db8]" />
+            <h4 className="text-sm font-semibold text-[#161b46]">התאמות</h4>
+          </div>
+          <div className="space-y-4">
+            {EFF_KEYS.map((key) => {
+              const row = efficiency[key];
+              const value = row.current;
+              const qVal = qtyPerHrValidation(value, key);
+              return (
+                <div key={key} className="rounded-lg border border-slate-200 bg-white p-3">
+                  <p className="text-sm font-medium text-[#161b46]">{EFF_LABELS[key]}</p>
+                  {key === "matching" ? (
+                    <p className="mt-0.5 text-[10px] text-slate-500">כמות התאמות של עובד בשעה</p>
+                  ) : key === "classifications" ? (
+                    <p className="mt-0.5 text-[10px] text-slate-500">כמות התאמות היום בשעה</p>
+                  ) : key === "salaries" ? (
+                    <p className="mt-0.5 text-[10px] text-slate-500">כמות משכורות היום בשעה</p>
+                  ) : null}
+                  <label className="mt-2 block text-[11px] font-medium text-slate-400">
+                    Qty/Hr נוכחי
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      value={value}
+                      title={
+                        qVal === "warn"
+                          ? key === "matching"
+                            ? "מעל 100 התאמות לשעה — ודא שהנתון הגיוני"
+                            : "ערך גבוה — בדוק את הנתון"
+                          : undefined
+                      }
+                      onChange={(e) => onEfficiencyCurrent(key, e.target.value)}
+                      className={efficiencyInputClass(qVal)}
+                    />
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-6 rounded-xl border border-[#168db8]/25 bg-[#168db8]/5 p-4 ring-1 ring-[#168db8]/10">
+          <div className="mb-3 flex items-center gap-2">
+            <Target className="h-4 w-4 text-[#168db8]" />
+            <h4 className="text-sm font-semibold text-[#161b46]">יעדי יעילות</h4>
+          </div>
+          <p className="mb-3 text-[11px] leading-snug text-slate-500">
+            Qty/Hr יעד לכל קטגוריה — להשוואה מול ההתאמות במצב הנתון.
+          </p>
+          <div className="space-y-4">
+            {EFF_KEYS.map((key) => {
+              const row = efficiency[key];
+              const value = row.target;
+              const qVal = qtyPerHrValidation(value, key);
+              const desiredSubLabel =
+                key === "matching"
+                  ? "כמות ממוצעת רצויה בשעה"
+                  : key === "classifications"
+                    ? "כמות סיווגים ממוצעת רצויה בשעה"
+                    : "כמות משכורות ממוצעת רצויה בשעה";
+              return (
+                <div key={key} className="rounded-lg border border-slate-200 bg-white p-3">
+                  <p className="text-sm font-medium text-[#161b46]">{EFF_LABELS[key]}</p>
+                  <p className="mt-0.5 text-[10px] text-slate-500">{desiredSubLabel}</p>
+                  <label className="mt-2 block text-[11px] font-medium text-slate-400">
+                    Qty/Hr יעד
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      value={value}
+                      title={
+                        qVal === "warn"
+                          ? key === "matching"
+                            ? "מעל 100 התאמות לשעה — ודא שהנתון הגיוני"
+                            : "ערך גבוה — בדוק את הנתון"
+                          : undefined
+                      }
+                      onChange={(e) => onEfficiencyTarget(key, e.target.value)}
+                      className={efficiencyInputClass(qVal)}
+                    />
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -340,54 +465,65 @@ function OutColumn({
   icon: Icon,
   tone,
   s,
+  timeWastePct,
 }: {
   title: string;
   icon: LucideIcon;
   tone: "slate" | "indigo";
   s: ScenarioNumbers;
+  /** Display-only: for gross hours row; core `s.totalHours` unchanged */
+  timeWastePct: number;
 }) {
+  const grossAfterWaste = grossHoursAfterTimeWaste(s.totalHours, timeWastePct);
   return (
-    <div
-      className={`rounded-2xl border p-5 ${
-        tone === "indigo"
-          ? "border-indigo-500/35 bg-indigo-500/10"
-          : "border-slate-700 bg-slate-900/55"
-      }`}
-    >
-      <div className="flex items-center gap-2 border-b border-slate-700/80 pb-3">
-        <Icon className={`h-5 w-5 ${tone === "indigo" ? "text-indigo-300" : "text-slate-400"}`} />
-        <h2 className="text-lg font-semibold text-slate-100">{title}</h2>
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+        <Icon className={`h-5 w-5 ${tone === "indigo" ? "text-[#168db8]" : "text-slate-500"}`} />
+        <h2 className="text-lg font-semibold text-[#161b46]">{title}</h2>
       </div>
       <dl className="mt-4 space-y-3 text-sm">
-        <div className="flex justify-between gap-2 border-b border-slate-800/80 pb-2">
-          <dt className="text-slate-400">שעות נפח</dt>
-          <dd className="font-semibold tabular-nums text-slate-300">
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <dt className="max-w-[58%] text-slate-600">
+            שעות נפח
+            <span className="mt-0.5 block text-[10px] leading-tight text-slate-500">מתוך התאמה</span>
+          </dt>
+          <dd className="font-semibold tabular-nums text-[#161b46]">
             {formatCleanNumeric(s.volumeHoursFromMatching)}
           </dd>
         </div>
-        <div className="flex justify-between gap-2 border-b border-slate-800/80 pb-2">
-          <dt className="text-slate-400">סה״כ שעות</dt>
-          <dd className="font-semibold tabular-nums text-slate-300">{formatCleanNumeric(s.totalHours)}</dd>
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <dt className="max-w-[58%] text-slate-600">
+            סה״כ שעות נטו
+            <span className="mt-0.5 block text-[10px] leading-tight text-slate-500">עבודה בפועל</span>
+          </dt>
+          <dd className="font-semibold tabular-nums text-[#161b46]">{formatCleanNumeric(s.totalHours)}</dd>
         </div>
-        <div className="flex justify-between gap-2 border-b border-slate-800/80 pb-2">
-          <dt className="text-slate-400">עלות ישירה</dt>
-          <dd className="font-semibold tabular-nums text-slate-100">{formatMoney(s.directCost)}</dd>
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2 pt-1">
+          <dt className="max-w-[58%] text-slate-600">
+            סה״כ שעות ברוטו (כולל ביטול זמן)
+            <span className="mt-0.5 block text-[10px] leading-tight text-slate-500">לחיוב לקוח / תמחור</span>
+          </dt>
+          <dd className="font-semibold tabular-nums text-[#161b46]">{formatCleanNumeric(grossAfterWaste)}</dd>
         </div>
-        <div className="flex justify-between gap-2 border-b border-slate-800/80 pb-2">
-          <dt className="text-slate-400">עלות ברוטו</dt>
-          <dd className="font-semibold tabular-nums text-slate-100">{formatMoney(s.grossCost)}</dd>
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <dt className="text-slate-600">עלות ישירה</dt>
+          <dd className="font-semibold tabular-nums text-[#161b46]">{formatMoney(s.directCost)}</dd>
         </div>
-        <div className="flex justify-between gap-2 border-b border-slate-800/80 pb-2">
-          <dt className="text-slate-400">תמחור ללקוח</dt>
-          <dd className="font-semibold tabular-nums text-slate-100">{formatMoney(s.priceToClient)}</dd>
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <dt className="text-slate-600">עלות ברוטו</dt>
+          <dd className="font-semibold tabular-nums text-[#161b46]">{formatMoney(s.grossCost)}</dd>
         </div>
-        <div className="flex justify-between gap-2 border-b border-slate-800/80 pb-2">
-          <dt className="text-slate-400">נשאר לי בכיס</dt>
-          <dd className="font-semibold tabular-nums text-slate-100">{formatMoney(s.pocket)}</dd>
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <dt className="text-slate-600">תמחור ללקוח</dt>
+          <dd className="font-semibold tabular-nums text-[#161b46]">{formatMoney(s.priceToClient)}</dd>
+        </div>
+        <div className="flex justify-between gap-2 border-b border-slate-200 pb-2">
+          <dt className="text-slate-600">רווח גולמי משוער</dt>
+          <dd className="font-semibold tabular-nums text-[#161b46]">{formatMoney(s.pocket)}</dd>
         </div>
         <div className="flex justify-between gap-2">
-          <dt className="text-slate-400">רווח באחוזים</dt>
-          <dd className="font-semibold tabular-nums text-slate-200">
+          <dt className="text-slate-600">רווח באחוזים</dt>
+          <dd className="font-semibold tabular-nums text-[#161b46]">
             {formatCleanNumeric(s.profitPctOnGross)}%
           </dd>
         </div>
@@ -396,73 +532,158 @@ function OutColumn({
   );
 }
 
-const EFFICIENCY_INPUT_CLASS =
-  "mt-2 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-sm text-slate-100";
-
-function EfficiencyPanel({
-  efficiency,
-  onCurrentChange,
-  onTargetChange,
+function CalculatorSettingsPanel({
+  settings,
+  onChange,
 }: {
-  efficiency: Record<EffKey, { current: string; target: string }>;
-  onCurrentChange: (key: EffKey, raw: string) => void;
-  onTargetChange: (key: EffKey, raw: string) => void;
+  settings: CalculatorSettings;
+  onChange: (field: keyof CalculatorSettings, raw: string) => void;
 }) {
   return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-      <div className="flex items-center gap-2">
-        <Calculator className="h-5 w-5 text-indigo-400" />
-        <h3 className="text-base font-semibold text-slate-100">יעילות פעילות</h3>
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <h3 className="text-sm font-semibold text-[#161b46]">מחיר נוכחי ללקוח</h3>
+      <div className="mt-4">
+        <label className="block">
+          <span className="text-xs font-medium text-slate-600">מחיר נוכחי ללקוח</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            value={settings.currentPriceToClient}
+            onChange={(e) => onChange("currentPriceToClient", e.target.value)}
+            className={SCENARIO_INPUT_CLASS}
+            placeholder="למשל לפי חוזה קיים"
+          />
+        </label>
       </div>
-      <div className="mt-5 space-y-5">
-        {EFF_KEYS.map((key) => {
-          const row = efficiency[key];
-          return (
-            <div key={key} className="rounded-xl border border-slate-700 bg-slate-950/50 p-4">
-              <p className="text-sm font-medium text-slate-200">{EFF_LABELS[key]}</p>
-              <div className="mt-3 grid grid-cols-2 gap-4">
-                <label className="text-[11px] font-medium text-slate-400">
-                  Qty/Hr נוכחי
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    value={row.current}
-                    onChange={(e) => onCurrentChange(key, e.target.value)}
-                    className={EFFICIENCY_INPUT_CLASS}
-                  />
-                </label>
-                <label className="text-[11px] font-medium text-slate-400">
-                  Qty/Hr יעד
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    value={row.target}
-                    onChange={(e) => onTargetChange(key, e.target.value)}
-                    className={EFFICIENCY_INPUT_CLASS}
-                  />
-                </label>
-              </div>
-            </div>
-          );
-        })}
+    </div>
+  );
+}
+
+/** סרגל צד: ביטול זמן + סיכום ברוטו מול נטו — עדכון חי לפי אחוז הביטול */
+function NetGrossAndWasteSidebar({
+  timeWastePctStr,
+  onTimeWasteChange,
+  grossHoursCurrent,
+  grossHoursOptimal,
+  wastePctDisplay,
+}: {
+  timeWastePctStr: string;
+  onTimeWasteChange: (raw: string) => void;
+  grossHoursCurrent: number;
+  grossHoursOptimal: number;
+  wastePctDisplay: number;
+}) {
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm ring-1 ring-slate-100">
+      <h3 className="mt-1 text-base font-semibold text-[#161b46]">מהו אחוז ביטול הזמן?</h3>
+      <p className="mt-2 text-[11px] leading-relaxed text-slate-600">
+        הכנס את אחוז הזמן שהולך לאיבוד (ביטול זמן) כדי לחשב שעות ברוטו לחיוב
+      </p>
+      <label className="mt-4 block text-[11px] font-medium text-slate-600">
+        אחוז ביטול זמן (%)
+        <input
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          value={timeWastePctStr}
+          onChange={(e) => onTimeWasteChange(e.target.value)}
+          className={SIDEBAR_SMALL_INPUT_CLASS}
+        />
+      </label>
+      <p className="mt-1 text-[10px] text-slate-600">מחושב כעת: {wastePctDisplay.toFixed(0)}%</p>
+      <div className="mt-4 rounded-xl border border-[#168db8]/30 bg-[#168db8]/5 p-3">
+        <p className="text-[11px] font-semibold text-[#161b46]">
+          סה״כ שעות ברוטו (כולל ביטול זמן)
+        </p>
+        <dl className="mt-2 space-y-2 text-sm">
+          <div className="flex justify-between gap-2">
+            <dt className="text-slate-500">מצב נתון</dt>
+            <dd className="font-semibold tabular-nums text-slate-100">{formatCleanNumeric(grossHoursCurrent)}</dd>
+          </div>
+          <div className="flex justify-between gap-2 border-t border-slate-800 pt-2">
+            <dt className="text-slate-500">מצב רצוי (מומלץ)</dt>
+            <dd className="font-semibold tabular-nums text-[#168db8]">
+              {formatCleanNumeric(grossHoursOptimal)}
+            </dd>
+          </div>
+        </dl>
       </div>
+    </div>
+  );
+}
+
+function PriceGapHighlight({
+  recommendedPrice,
+  currentPrice,
+  gap,
+}: {
+  recommendedPrice: number;
+  currentPrice: number;
+  gap: number;
+}) {
+  const undercharging = gap > 0;
+  const over = gap < 0;
+  return (
+    <div
+      className={`rounded-2xl border-2 p-5 shadow-lg ${
+        undercharging
+          ? "border-rose-500/70 bg-rose-950/45 ring-1 ring-rose-500/30"
+          : over
+            ? "border-[#168db8]/55 bg-[#168db8]/10 ring-1 ring-[#168db8]/25"
+            : "border-slate-600 bg-slate-900/70 ring-1 ring-slate-700/40"
+      }`}
+    >
+      <p className="text-xs font-bold uppercase tracking-[0.15em] text-slate-400">פער מחיר (מומלץ מול קיים)</p>
+      <p className="mt-3 text-center font-mono text-base text-slate-200 sm:text-lg">
+        <span className="font-semibold text-slate-50">{formatMoney(recommendedPrice)}</span>
+        <span className="mx-1 text-slate-500">−</span>
+        <span className="font-semibold text-slate-50">{formatMoney(currentPrice)}</span>
+        <span className="mx-2 text-slate-500">=</span>
+        <span
+          className={`text-xl font-bold tabular-nums sm:text-2xl ${
+            undercharging ? "text-rose-300" : over ? "text-[#8ec7dc]" : "text-slate-100"
+          }`}
+        >
+          {gap > 0 ? "+" : ""}
+          {formatMoney(gap)}
+        </span>
+      </p>
+      <p className="mt-3 text-center text-sm font-medium text-slate-300">
+        {undercharging
+          ? "המחיר הנוכחי נמוך מהמומלץ — חשיפה לפגיעה ברווח (תמחור מתחת לעלות מלאה)."
+          : over
+            ? "המחיר הנוכחי גבוה מהמומלץ במצב רצוי."
+            : "אין פער בין המחירים."}
+      </p>
     </div>
   );
 }
 
 export default function DashboardPage() {
   const [sessionUser, setSessionUser] = useState<User | null>(null);
-  const [workspaceReady, setWorkspaceReady] = useState(false);
-  const [showWelcomeTip, setShowWelcomeTip] = useState(false);
+  const [sessionDraftAtBoot] = useState<WorkspaceSessionDraft | null>(() => readWorkspaceSessionDraft());
+  const [showWelcomeTip, setShowWelcomeTip] = useState(
+    () => sessionDraftAtBoot?.dashboard.showWelcomeTip ?? false,
+  );
+  const [showEmployerSemanticsNotice, setShowEmployerSemanticsNotice] = useState(
+    () => sessionDraftAtBoot?.dashboard.showEmployerSemanticsNotice ?? false,
+  );
 
-  const [currentStr, setCurrentStr] = useState<ScenarioStrings>(emptyScenario);
-  const [optimalStr, setOptimalStr] = useState<ScenarioStrings>(emptyScenario);
-  const [efficiency, setEfficiency] =
-    useState<Record<EffKey, { current: string; target: string }>>(defaultEfficiency);
+  const [currentStr, setCurrentStr] = useState<ScenarioStrings>(
+    () => sessionDraftAtBoot?.dashboard.currentStr ?? emptyScenario(),
+  );
+  const [optimalStr, setOptimalStr] = useState<ScenarioStrings>(
+    () => sessionDraftAtBoot?.dashboard.optimalStr ?? emptyScenario(),
+  );
+  const [efficiency, setEfficiency] = useState<Record<EffKey, { current: string; target: string }>>(
+    () => sessionDraftAtBoot?.dashboard.efficiency ?? defaultEfficiency(),
+  );
 
-  const [clientName, setClientName] = useState("");
+  const [clientName, setClientName] = useState(() => sessionDraftAtBoot?.dashboard.clientName ?? "");
+  const [calcSettings, setCalcSettings] = useState<CalculatorSettings>(
+    () => sessionDraftAtBoot?.dashboard.calcSettings ?? defaultCalculatorSettings(),
+  );
   const [isSaving, setIsSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<{ type: "success" | "error"; message: string } | null>(
     null,
@@ -480,66 +701,165 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (!supabase || !sessionUser) {
-      setWorkspaceReady(false);
-      return;
-    }
+    const hasSessionDashboardDraft =
+      sessionDraftAtBoot !== null &&
+      hasMeaningfulDashboardInputs(
+        sessionDraftAtBoot.dashboard.currentStr,
+        sessionDraftAtBoot.dashboard.optimalStr,
+        sessionDraftAtBoot.dashboard.efficiency,
+        sessionDraftAtBoot.dashboard.clientName,
+        sessionDraftAtBoot.dashboard.calcSettings,
+      );
+    // Session-first: if we already have draft in session, avoid remote fetch.
+    if (hasSessionDashboardDraft) return;
+    if (!supabase || !sessionUser) return;
     let cancelled = false;
     void (async () => {
-      const { data, error } = await supabase
-        .from("dashboard_workspace")
-        .select("*")
-        .eq("user_id", sessionUser.id)
-        .maybeSingle();
-      if (cancelled) return;
-      if (error) {
-        console.error(error);
-        setWorkspaceReady(true);
-        return;
-      }
-      if (data) {
+      try {
+        const { data, error } = await supabase
+          .from("dashboard_workspace")
+          .select("*")
+          .eq("user_id", sessionUser.id)
+          .maybeSingle();
+        if (cancelled) return;
+        if (error) {
+          console.error(error);
+          return;
+        }
+        if (data == null) return;
+
         const cur = data.current_scenario as ScenarioStrings | null;
         const opt = data.optimal_scenario as ScenarioStrings | null;
         const eff = data.efficiency as Record<EffKey, { current: string; target: string }> | null;
-        setClientName(typeof data.client_name === "string" ? data.client_name : "");
-        setCurrentStr(cur ? { ...emptyScenario(), ...cur } : emptyScenario());
-        setOptimalStr(opt ? { ...emptyScenario(), ...opt } : emptyScenario());
-        setEfficiency(eff ? { ...defaultEfficiency(), ...eff } : defaultEfficiency());
+        const nextClientName = typeof data.client_name === "string" ? data.client_name : "";
+        const nextCurrent = cur ? { ...emptyScenario(), ...cur } : emptyScenario();
+        const nextOptimal = opt ? { ...emptyScenario(), ...opt } : emptyScenario();
+        const nextEfficiency = eff ? { ...defaultEfficiency(), ...eff } : defaultEfficiency();
+        const rawSettings = data.settings as CalculatorSettings | null | undefined;
+        const settingsObj =
+          rawSettings && typeof rawSettings === "object" ? rawSettings : ({} as CalculatorSettings);
+        const missingEmployerSemantics = !("employerHourlySemantics" in settingsObj);
+        const nextCalcSettings: CalculatorSettings =
+          rawSettings && typeof rawSettings === "object"
+            ? {
+                ...defaultCalculatorSettings(),
+                timeWastePct:
+                  typeof rawSettings.timeWastePct === "string" ? rawSettings.timeWastePct : "",
+                currentPriceToClient:
+                  typeof rawSettings.currentPriceToClient === "string"
+                    ? rawSettings.currentPriceToClient
+                    : "",
+                employerHourlySemantics:
+                  rawSettings.employerHourlySemantics === "legacy_data_acknowledged"
+                    ? "legacy_data_acknowledged"
+                    : rawSettings.employerHourlySemantics === "net"
+                      ? "net"
+                      : "net",
+              }
+            : defaultCalculatorSettings();
         const seen = data.getting_started_seen === true;
+
+        setClientName(nextClientName);
+        setCurrentStr(nextCurrent);
+        setOptimalStr(nextOptimal);
+        setEfficiency(nextEfficiency);
+        setCalcSettings(nextCalcSettings);
+        setShowEmployerSemanticsNotice(Boolean(missingEmployerSemantics));
         setShowWelcomeTip(!seen);
-      } else {
-        setShowWelcomeTip(true);
+
+        writeWorkspaceSessionDraft({
+          ...(sessionDraftAtBoot ?? emptyWorkspaceSessionDraft()),
+          dashboard: {
+            clientName: nextClientName,
+            currentStr: nextCurrent,
+            optimalStr: nextOptimal,
+            efficiency: nextEfficiency,
+            calcSettings: nextCalcSettings,
+            showWelcomeTip: !seen,
+            showEmployerSemanticsNotice: Boolean(missingEmployerSemantics),
+          },
+          employeeTargets:
+            sessionDraftAtBoot?.employeeTargets ?? emptyWorkspaceSessionDraft().employeeTargets,
+        });
+      } catch (err) {
+        console.error(err);
       }
-      setWorkspaceReady(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, [sessionUser]);
+  }, [sessionUser, sessionDraftAtBoot]);
 
   const dismissWelcome = useCallback(() => {
     setShowWelcomeTip(false);
   }, []);
 
+  const dismissEmployerSemanticsNotice = useCallback(() => {
+    setShowEmployerSemanticsNotice(false);
+    setCalcSettings((prev) => ({ ...prev, employerHourlySemantics: "legacy_data_acknowledged" }));
+  }, []);
+
+  const resetDesiredFromCurrent = useCallback(() => {
+    setOptimalStr({ ...currentStr });
+    setEfficiency((prev) => ({
+      matching: { ...prev.matching, target: prev.matching.current },
+      classifications: { ...prev.classifications, target: prev.classifications.current },
+      salaries: { ...prev.salaries, target: prev.salaries.current },
+    }));
+  }, [currentStr]);
+
+  /** מצב התחלה: כולל שם לקוח — מנקה גם localStorage במצב dev */
+  const resetDashboardToZeroState = useCallback(() => {
+    setClientName("");
+    setCurrentStr(emptyScenario());
+    setOptimalStr(emptyScenario());
+    setEfficiency(defaultEfficiency());
+    setCalcSettings(defaultCalculatorSettings());
+    setShowEmployerSemanticsNotice(false);
+    setSaveNotice(null);
+    setShowWelcomeTip(false);
+    const draft = readWorkspaceSessionDraft() ?? emptyWorkspaceSessionDraft();
+    writeWorkspaceSessionDraft({
+      ...draft,
+      dashboard: {
+        ...draft.dashboard,
+        clientName: "",
+        currentStr: emptyScenario(),
+        optimalStr: emptyScenario(),
+        efficiency: defaultEfficiency(),
+        calcSettings: defaultCalculatorSettings(),
+        showWelcomeTip: false,
+        showEmployerSemanticsNotice: false,
+      },
+    });
+  }, []);
+
   useEffect(() => {
-    if (!supabase || !sessionUser || !workspaceReady) return;
-    const client = supabase;
+    const draft = readWorkspaceSessionDraft() ?? emptyWorkspaceSessionDraft();
     const t = window.setTimeout(() => {
-      void client.from("dashboard_workspace").upsert(
-        {
-          user_id: sessionUser.id,
-          client_name: clientName,
-          current_scenario: currentStr,
-          optimal_scenario: optimalStr,
+      writeWorkspaceSessionDraft({
+        ...draft,
+        dashboard: {
+          clientName,
+          currentStr,
+          optimalStr,
           efficiency,
-          getting_started_seen: !showWelcomeTip,
-          updated_at: new Date().toISOString(),
+          calcSettings,
+          showWelcomeTip,
+          showEmployerSemanticsNotice,
         },
-        { onConflict: "user_id" },
-      );
-    }, 750);
+      });
+    }, 250);
     return () => window.clearTimeout(t);
-  }, [sessionUser, workspaceReady, clientName, currentStr, optimalStr, efficiency, showWelcomeTip]);
+  }, [
+    clientName,
+    currentStr,
+    optimalStr,
+    efficiency,
+    calcSettings,
+    showWelcomeTip,
+    showEmployerSemanticsNotice,
+  ]);
 
   useEffect(() => {
     if (saveNotice?.type !== "success") return;
@@ -561,7 +881,38 @@ export default function DashboardPage() {
     [current, optimal, efficiency],
   );
 
-  const showInsights = hasMeaningfulDashboardInputs(currentStr, optimalStr, efficiency, clientName);
+  const showInsights = hasMeaningfulDashboardInputs(
+    currentStr,
+    optimalStr,
+    efficiency,
+    clientName,
+    calcSettings,
+  );
+
+  const timeWasteDisplayPct = useMemo(() => {
+    const w = parseNonNegativeFloat(calcSettings.timeWastePct);
+    if (w <= 0 || w >= 100) return 0;
+    return w;
+  }, [calcSettings.timeWastePct]);
+
+  const grossHoursSidebarCurrent = useMemo(
+    () => grossHoursAfterTimeWaste(current.totalHours, timeWasteDisplayPct),
+    [current.totalHours, timeWasteDisplayPct],
+  );
+  const grossHoursSidebarOptimal = useMemo(
+    () => grossHoursAfterTimeWaste(optimal.totalHours, timeWasteDisplayPct),
+    [optimal.totalHours, timeWasteDisplayPct],
+  );
+
+  const currentListedPrice = parseNonNegativeFloat(calcSettings.currentPriceToClient);
+  const recommendedVsListedGap =
+    currentListedPrice > 0 ? optimal.priceToClient - currentListedPrice : null;
+  const efficiencyPotentialX = current.pocket + optimal.grossCost;
+  const efficiencyPotentialY = optimal.grossCost > 0 ? (efficiencyPotentialX / optimal.grossCost) * 100 : 0;
+
+  const onCalcSettingChange = useCallback((field: keyof CalculatorSettings, raw: string) => {
+    setCalcSettings((prev) => ({ ...prev, [field]: raw }));
+  }, []);
 
   const onCurrentScenarioField = useCallback((field: keyof ScenarioStrings, raw: string) => {
     setCurrentStr((prev) => ({ ...prev, [field]: raw }));
@@ -606,95 +957,207 @@ export default function DashboardPage() {
     }
     setIsSaving(true);
     setSaveNotice(null);
-    const { error } = await supabase.from("quotes").insert({
-      user_id: authData.user.id,
-      client_name: trimmed,
-      ...SAVED_QUOTE_OFFICE_SNAPSHOT,
-      hourly_cost: optimal.employerHr,
-      annual_classifications: 0,
-      annual_bank_rows: 0,
-      annual_credit_card_rows: 0,
-      annual_vat_reports: 0,
-      annual_pnl_reports: 0,
-      portfolio_net_monthly_hours: 0,
-      portfolio_gross_monthly_hours: 0,
-      portfolio_annual_hours: 0,
-      total_time_minutes: optimal.totalHours * 60,
-      annual_gross_cost: optimal.grossCost,
-      total_hours: optimal.totalHours,
-      final_quote: optimal.priceToClient,
-    });
-    if (error) {
-      setSaveNotice({ type: "error", message: `שמירה נכשלה: ${error.message}` });
+    try {
+      const createdAt = new Date();
+      const sessionDraft = readWorkspaceSessionDraft() ?? emptyWorkspaceSessionDraft();
+      const pdfBlob = await buildQuotePdf({
+        clientName: trimmed,
+        createdAt,
+        currentStr,
+        optimalStr,
+        efficiency,
+        calcSettings,
+        employeeTargets: sessionDraft.employeeTargets,
+      });
+
+      const fileName = makeQuotePdfFileName(trimmed, createdAt);
+      const storagePath = `${authData.user.id}/${fileName}`;
+      const { error: uploadError } = await supabase.storage
+        .from("quotes_pdfs")
+        .upload(storagePath, pdfBlob, { contentType: "application/pdf", upsert: false });
+      if (uploadError) {
+        setSaveNotice({ type: "error", message: `העלאת PDF נכשלה: ${uploadError.message}` });
+        return;
+      }
+
+      const { data: publicUrlData } = supabase.storage.from("quotes_pdfs").getPublicUrl(storagePath);
+      const { error } = await supabase.from("quotes").insert({
+        user_id: authData.user.id,
+        client_name: trimmed,
+        pdf_url: publicUrlData.publicUrl,
+        ...SAVED_QUOTE_OFFICE_SNAPSHOT,
+        hourly_cost: optimal.employerHr,
+        annual_classifications: 0,
+        annual_bank_rows: 0,
+        annual_credit_card_rows: 0,
+        annual_vat_reports: 0,
+        annual_pnl_reports: 0,
+        portfolio_net_monthly_hours: 0,
+        portfolio_gross_monthly_hours: 0,
+        portfolio_annual_hours: 0,
+        total_time_minutes: optimal.totalHours * 60,
+        annual_gross_cost: optimal.grossCost,
+        total_hours: optimal.totalHours,
+        final_quote: optimal.priceToClient,
+      });
+      if (error) {
+        setSaveNotice({ type: "error", message: `שמירה נכשלה: ${error.message}` });
+        return;
+      }
+
+      setSaveNotice({ type: "success", message: "הצעת המחיר + PDF נשמרו בהצלחה!" });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "שגיאה לא צפויה";
+      setSaveNotice({ type: "error", message: `שמירה נכשלה: ${msg}` });
+    } finally {
       setIsSaving(false);
-      return;
     }
-    setSaveNotice({ type: "success", message: "הצעת המחיר נשמרה בהצלחה!" });
-    setIsSaving(false);
   };
 
   return (
-    <div className="relative min-h-[calc(100vh-4rem)] pb-40" dir="rtl">
-      <header className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 md:p-8">
-        <h1 className="text-3xl font-semibold tracking-tight text-slate-50 md:text-4xl md:leading-tight">
-          תמחור חברות
-        </h1>
+    <div className="relative min-h-[calc(100vh-4rem)] bg-slate-50 pb-40" dir="rtl">
+      {showEmployerSemanticsNotice ? (
+        <div
+          className="mb-4 rounded-xl border border-amber-500/45 bg-amber-950/40 px-4 py-3 text-sm text-amber-50 shadow-sm"
+          role="status"
+        >
+          <p className="leading-relaxed">
+            נתוני שכר שמורים מהמערכת הקודמת מוצגים כעלות{" "}
+            <strong className="text-amber-200">נטו לשעה</strong> (החישובים משתמשים בברוטו מחושב). אם בעבר
+            הוזן ברוטו ישירות, יש להזין מחדש כנטו או לעדכן את הערכים.
+          </p>
+          <button
+            type="button"
+            onClick={dismissEmployerSemanticsNotice}
+            className="mt-2 text-xs font-semibold text-amber-200 underline underline-offset-2 hover:text-amber-100"
+          >
+            הבנתי, סגור הודעה
+          </button>
+        </div>
+      ) : null}
+      <header className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight text-[#161b46] md:text-4xl md:leading-tight">
+              תמחור חברות
+            </h1>
+          </div>
+          <img src="/logo.png" alt="logo" className="h-14 w-auto rounded-lg border border-slate-200 bg-white p-1.5" />
+        </div>
       </header>
+
+      <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ring-1 ring-slate-100 md:p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
+          <label className="block min-w-0 flex-1">
+            <span className="text-base font-bold text-[#161b46]">שם לקוח / חברה</span>
+            <input
+              type="text"
+              autoComplete="organization"
+              placeholder="הזן שם לקוח..."
+              value={clientName}
+              onChange={(e) => setClientName(e.target.value)}
+              className="mt-3 w-full max-w-xl rounded-lg border border-[#161b46]/30 bg-white px-3 py-2.5 text-sm text-[#161b46] outline-none ring-[#168db8]/30 placeholder:text-slate-500 focus:border-[#168db8] focus:ring-2"
+            />
+          </label>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={resetDashboardToZeroState}
+              className="rounded-xl border border-[#161b46]/30 bg-white px-4 py-2.5 text-sm font-medium text-[#161b46] transition hover:border-[#168db8] hover:bg-[#168db8]/10"
+            >
+              אפס דף (מצב התחלה)
+            </button>
+          </div>
+        </div>
+      </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_min(100%,20rem)] xl:items-start">
         <div className="space-y-6">
           {showWelcomeTip ? <GettingStartedTip onDismiss={dismissWelcome} /> : null}
-          <label className="block max-w-xl rounded-xl border border-slate-800 bg-slate-900/40 p-4">
-            <span className="text-sm font-medium text-slate-200">שם לקוח</span>
-            <input
-              type="text"
-              value={clientName}
-              onChange={(e) => setClientName(e.target.value)}
-              className="mt-3 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none ring-indigo-500 focus:ring-2"
-            />
-          </label>
+
+          <CalculatorSettingsPanel settings={calcSettings} onChange={onCalcSettingChange} />
 
           <div className="grid gap-7 lg:grid-cols-2">
-            <ScenarioForm title="מצב נתון — קלט" str={currentStr} onFieldChange={onCurrentScenarioField} />
-            <ScenarioForm title="מצב רצוי — קלט" str={optimalStr} onFieldChange={onOptimalScenarioField} />
+            <ScenarioStateCard
+              title="מצב נתון"
+              str={currentStr}
+              onFieldChange={onCurrentScenarioField}
+              efficiencyBranch="current"
+              efficiency={efficiency}
+              onEfficiencyCurrent={onEfficiencyCurrent}
+              onEfficiencyTarget={onEfficiencyTarget}
+            />
+            <OutColumn
+              title="מצב נתון"
+              icon={Gauge}
+              tone="slate"
+              s={current}
+              timeWastePct={timeWasteDisplayPct}
+            />
+          </div>
+          <div className="grid gap-7 lg:grid-cols-2">
+            <ScenarioStateCard
+              title="מצב רצוי"
+              str={optimalStr}
+              onFieldChange={onOptimalScenarioField}
+              efficiencyBranch="target"
+              efficiency={efficiency}
+              onEfficiencyCurrent={onEfficiencyCurrent}
+              onEfficiencyTarget={onEfficiencyTarget}
+              onResetDesiredFromCurrent={resetDesiredFromCurrent}
+            />
+            <OutColumn
+              title="מצב רצוי"
+              icon={Target}
+              tone="indigo"
+              s={optimal}
+              timeWastePct={timeWasteDisplayPct}
+            />
           </div>
 
           <section>
-            <h2 className="mb-4 text-base font-semibold text-slate-200">תוצאות — השוואה בשלוש עמודות</h2>
+            <h2 className="mb-4 text-base font-semibold text-[#161b46]">תוצאות — השוואה בשלוש עמודות</h2>
+            {recommendedVsListedGap !== null ? (
+              <div className="mb-6">
+                <PriceGapHighlight
+                  recommendedPrice={optimal.priceToClient}
+                  currentPrice={currentListedPrice}
+                  gap={recommendedVsListedGap}
+                />
+              </div>
+            ) : null}
             <div className="grid gap-4 lg:grid-cols-3">
-              <OutColumn title="מצב נתון" icon={Gauge} tone="slate" s={current} />
-              <OutColumn title="מצב רצוי" icon={Target} tone="indigo" s={optimal} />
-              <div className="rounded-2xl border border-slate-600/50 bg-slate-900/40 p-5 ring-1 ring-slate-700/30">
-                <div className="flex items-center gap-2 border-b border-slate-700/80 pb-3">
-                  <Minus className="h-5 w-5 text-slate-500" />
-                  <h2 className="text-lg font-semibold text-slate-100">הבדל (Gap)</h2>
+              <OutColumn
+                title="מצב נתון"
+                icon={Gauge}
+                tone="slate"
+                s={current}
+                timeWastePct={timeWasteDisplayPct}
+              />
+              <OutColumn
+                title="מצב רצוי"
+                icon={Target}
+                tone="indigo"
+                s={optimal}
+                timeWastePct={timeWasteDisplayPct}
+              />
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm ring-1 ring-slate-100">
+                <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+                  <Minus className="h-5 w-5 text-[#168db8]" />
+                  <h2 className="text-lg font-semibold text-[#161b46]">הבדל (Gap)</h2>
                 </div>
                 <div className="mt-4 space-y-3">
-                  <GapValue
-                    label="עלות ישירה"
-                    current={current.directCost}
-                    optimal={optimal.directCost}
-                    gapRatio="cost"
-                  />
-                  <GapValue
-                    label="עלות ברוטו"
-                    current={current.grossCost}
-                    optimal={optimal.grossCost}
-                    gapRatio="cost"
-                  />
-                  <GapValue
-                    label="תמחור ללקוח"
-                    current={current.priceToClient}
-                    optimal={optimal.priceToClient}
-                    gapRatio="revenue"
-                  />
-                  <GapValue label="נשאר לי בכיס" current={current.pocket} optimal={optimal.pocket} money />
-                  <GapValue
-                    label="רווח באחוזים"
-                    current={current.profitPctOnGross}
-                    optimal={optimal.profitPctOnGross}
-                    money={false}
-                  />
+                  <GapValue label="עלות ישירה" current={current.directCost} optimal={optimal.directCost} gapRatio="cost" />
+                  <GapValue label="עלות ברוטו" current={current.grossCost} optimal={optimal.grossCost} gapRatio="cost" />
+                  <GapValue label="תמחור ללקוח" current={current.priceToClient} optimal={optimal.priceToClient} gapRatio="revenue" />
+                  <GapValue label="רווח גולמי משוער" current={current.pocket} optimal={optimal.pocket} money />
+                  <GapValue label="רווח באחוזים" current={current.profitPctOnGross} optimal={optimal.profitPctOnGross} money={false} />
+                  <div className="mt-2 rounded-xl border border-[#168db8]/45 bg-[#168db8]/10 p-3 text-sm text-[#161b46]">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-[#168db8]">סיכום פוטנציאל</p>
+                    <p className="mt-2 font-semibold">פוטנציאל יעילות - {formatMoney(efficiencyPotentialX)}</p>
+                    <p className="mt-1 text-xs">אם אהיה יעיל אני יכול תמחר {formatMoney(efficiencyPotentialX)} ולהרוויח אותו הדבר</p>
+                    <p className="mt-2 font-semibold">רווח באחוזים לעומת עלות עבודה - {formatCleanNumeric(efficiencyPotentialY)}%</p>
+                  </div>
                 </div>
               </div>
             </div>
@@ -703,34 +1166,36 @@ export default function DashboardPage() {
         </div>
 
         <aside className="space-y-4 xl:sticky xl:top-6">
-          <EfficiencyPanel
-            efficiency={efficiency}
-            onCurrentChange={onEfficiencyCurrent}
-            onTargetChange={onEfficiencyTarget}
+          <NetGrossAndWasteSidebar
+            timeWastePctStr={calcSettings.timeWastePct}
+            onTimeWasteChange={(raw) => onCalcSettingChange("timeWastePct", raw)}
+            grossHoursCurrent={grossHoursSidebarCurrent}
+            grossHoursOptimal={grossHoursSidebarOptimal}
+            wastePctDisplay={timeWasteDisplayPct}
           />
         </aside>
       </div>
 
       {saveNotice?.type === "success" ? (
         <div className="fixed bottom-24 left-4 right-4 z-[60] flex justify-center sm:left-auto sm:right-6 sm:justify-end">
-          <div className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-4 py-2 text-sm font-medium text-emerald-100 shadow-lg backdrop-blur">
+          <div className="rounded-lg border border-[#168db8]/50 bg-[#168db8]/15 px-4 py-2 text-sm font-medium text-[#161b46] shadow-lg backdrop-blur">
             {saveNotice.message}
           </div>
         </div>
       ) : null}
 
-      <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-slate-800 bg-slate-950/95 px-4 py-3 backdrop-blur-md">
+      <div className="fixed bottom-0 left-0 right-0 z-50 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-4 text-sm text-slate-400">
+          <div className="flex flex-wrap items-center gap-4 text-sm text-slate-500">
             <span className="flex items-center gap-1.5">
               <Wallet className="h-4 w-4 text-slate-500" />
               פער בכיס:{" "}
-              <strong className="text-slate-100">{formatMoney(optimal.pocket - current.pocket)}</strong>
+              <strong className="text-[#161b46]">{formatMoney(optimal.pocket - current.pocket)}</strong>
             </span>
             <span className="flex items-center gap-1.5">
               <TrendingDown className="h-4 w-4 text-slate-500" />
               פער תמחור ללקוח:{" "}
-              <strong className="text-slate-100">
+              <strong className="text-[#161b46]">
                 {formatMoney(optimal.priceToClient - current.priceToClient)}
               </strong>
             </span>
@@ -742,8 +1207,10 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={handleSaveQuote}
-              disabled={isSaving || !hasSupabaseCredentials || !sessionUser}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={
+                isSaving || !hasSupabaseCredentials || !sessionUser
+              }
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#161b46] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#168db8] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSaving ? (
                 <>
